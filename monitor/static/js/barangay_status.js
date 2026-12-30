@@ -77,17 +77,61 @@ document.addEventListener("DOMContentLoaded", () => {
         soundToggle.classList.toggle("border-green-300", soundEnabled);
         soundToggle.classList.toggle("text-green-700", soundEnabled);
     }
-    function playBarangayAlert() {
+        // Barangay names as they should be pronounced
+    const SPOKEN_NAMES = {
+        alangalang: "Alang Alang",
+        alanglawis: "Alang Lawis",
+        bagonglipunan: "Bagong Lipunan",
+        bagongmandaue: "Bagong Mandaue",
+        bagongmaslog: "Bagong Maslog",
+        kahayaganeast: "Kahayagan East",
+        kahayaganwest: "Kahayagan West",
+        lapaz: "La Paz",
+        lavictoria: "La Victoria",
+        loverslane: "Lovers Lane",
+        sanjose: "San Jose",
+        sanjuan: "San Juan",
+        sanmiguel: "San Miguel",
+        santacruz: "Santa Cruz",
+        santamaria: "Santa Maria",
+        santateresita: "Santa Teresita",
+        stateresita: "Santa Teresita",
+    };
+
+    const pendingNames = new Set();
+
+    function speakPendingBarangays() {
+        if (!soundEnabled || !window.speechSynthesis || !pendingNames.size) return;
+
+        const names = [...pendingNames];
+        const spoken = names.map(name => SPOKEN_NAMES[name] || name).join(", ");
+        const message = new SpeechSynthesisUtterance(
+            `Attention. Barangay ${spoken}. Requires attention.`
+        );
+        message.lang = "en-PH";
+        message.rate = 0.9;
+        message.onend = () => names.forEach(name => pendingNames.delete(name));
+
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(message);
+    }
+
+    function playBarangayAlert(names = []) {
         if (!soundEnabled) return;
 
         const alertAudio = document.getElementById("barangay-alert-audio");
         if (!alertAudio) return;
 
+        names.forEach(name => pendingNames.add(name));
+        window.speechSynthesis?.cancel();
+
         alertAudio.pause();
         alertAudio.currentTime = 0;
+        alertAudio.onended = speakPendingBarangays; // speak after the alarm
 
         alertAudio.play().catch(error => {
             console.warn("Barangay alert playback failed:", error);
+            speakPendingBarangays();
         });
     }
 
@@ -95,6 +139,9 @@ document.addEventListener("DOMContentLoaded", () => {
         soundToggle.addEventListener("click", async () => {
             if (soundEnabled) {
                 soundEnabled = false;
+                window.speechSynthesis?.cancel();
+                document.getElementById("barangay-alert-audio")?.pause();
+                pendingNames.clear();
                 updateSoundButton();
                 return;
             }
@@ -108,7 +155,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 soundEnabled = true;
                 updateSoundButton();
-                playBarangayAlert();
+                playBarangayAlert([...(previousAffectedBarangays || [])]);
             } catch (error) {
                 console.error("Unable to enable alert sound:", error);
                 alert("Unable to enable alert sound. Please check your browser settings.");
@@ -167,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     "New barangay outage detected:",
                     newlyAffected.map(location => location.name)
                 );
-                playBarangayAlert();
+                playBarangayAlert(newlyAffected.map(location => location.name));
             }
         }
 
@@ -352,6 +399,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     <p class="mt-1 text-xs text-gray-500">
                         AC: ${escapeHTML(client.ac || "Unknown AC")}
                         · NAP: ${escapeHTML(client.nap || "N/A")}
+                        ${client.status === "Down" ? `<p class="mt-1 text-xs font-medium text-red-600">Down for ${getDurationBetween(client.last_down_time, new Date()) || "Unknown"}</p>` : ""}
                     </p>
 
                 </div>
@@ -517,6 +565,6 @@ document.addEventListener("DOMContentLoaded", () => {
     loadLocations();
 
     // Refresh every 10 seconds
-    setInterval(loadLocations, 10000);
+    setInterval(() => { if (!document.hidden) loadLocations(); }, 30000);
 
 });

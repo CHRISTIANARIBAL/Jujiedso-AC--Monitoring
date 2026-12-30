@@ -6,7 +6,7 @@ import time
 from django.db import close_old_connections
 
 from librouteros import connect
-
+from librouteros.exceptions import LibRouterosError
 from monitor.crypto import decrypt_password
 from monitor.log_collector import process_logs
 from monitor.live_log_state import get_active_lookup
@@ -15,7 +15,7 @@ from monitor.models import AccessConcentrator
 logger = logging.getLogger(__name__)
 
 RECONNECT_DELAY_SECONDS = 5
-
+MAX_RECONNECT_DELAY_SECONDS = 60
 
 def listen_to_ac(ac_id, stop_event):
     """
@@ -23,6 +23,8 @@ def listen_to_ac(ac_id, stop_event):
     Does not replace the regular session/traffic polling connection.
     """
     while not stop_event.is_set():
+        delay = RECONNECT_DELAY_SECONDS
+        offline = False
         api = None
 
         try:
@@ -41,7 +43,10 @@ def listen_to_ac(ac_id, stop_event):
                 timeout=300,
             )
 
-            logger.info("Live log listener connected: %s", ac.name)
+            if offline:
+                logger.warning("%s: live log listener reconnected", ac.name)
+            offline = False
+            delay = RECONNECT_DELAY_SECONDS
 
             # Request a continuous stream of log changes.
                         
@@ -105,7 +110,11 @@ def listen_to_ac(ac_id, stop_event):
                         ac.name,
                     )
                     break
-
+        except (OSError, LibRouterosError) as e:
+            # Network or VPN problem: report it once, without a traceback.
+            if not offline and not stop_event.is_set():
+                logger.warning("AC ID %s unreachable, will keep retrying: %s", ac_id, e)
+            offline = True
 
         except Exception:
             if not stop_event.is_set():
@@ -124,7 +133,9 @@ def listen_to_ac(ac_id, stop_event):
             close_old_connections()
 
         if not stop_event.is_set():
-            stop_event.wait(RECONNECT_DELAY_SECONDS)
+            stop_event.wait(delay)
+            if offline:
+                delay = min(delay * 2, MAX_RECONNECT_DELAY_SECONDS)
 
 
 def start_listener_thread(ac_id, stop_event):

@@ -6,6 +6,7 @@ from monitor.websocket_utils import broadcast_pppoe_event
 from django.utils import timezone
 from django.conf import settings
 import os
+import time
 from .models import *
 from datetime import timedelta
 from django.contrib.auth.decorators import login_required
@@ -16,12 +17,15 @@ from librouteros.query import Key
 from monitor.log_collector import IGNORED_USERS, IGNORED_MACS
 from monitor.location_detection import get_location_summary
 from collections import defaultdict
+from django.core.cache import cache
+from monitor.live_traffic import get_live_rates
 
 RAW_LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
     "management",
     "raw_logs",
 )
 
+@login_required
 def client_traffic_history(request):
     username = request.GET.get("username")
     range_value = request.GET.get("range", "1h").lower()
@@ -677,80 +681,24 @@ def client_traffic(request):
         })
 
     ac = session.ac
-
-    # MikroTik PPPoE dynamic interface name
     interface_name = f"<pppoe-{username}>"
 
-    api = None
-
     try:
-        password = decrypt_password(ac.encrypted_password)
-
-        api = connect(
-            username=ac.username,
-            password=password,
-            host=ac.ip_address,
-            port=8728,
-        )
-
-        traffic = list(
-            api(
-                "/interface/monitor-traffic",
-                **{
-                    "interface": interface_name,
-                    "once": "yes",
-                }
-            )
-        )
-
-        if not traffic:
-            return JsonResponse({
-                "found": False,
-                "message": "No traffic data returned."
-            })
-
-        data = traffic[0]
-
-        return JsonResponse({
-            "found": True,
-            "username": username,
-            "interface": interface_name,
-            "ac": ac.name,
-
-            "rx_bits_per_second": data.get(
-                "rx-bits-per-second", 0
-            ),
-
-            "tx_bits_per_second": data.get(
-                "tx-bits-per-second", 0
-            ),
-
-            "rx_packets_per_second": data.get(
-                "rx-packets-per-second", 0
-            ),
-
-            "tx_packets_per_second": data.get(
-                "tx-packets-per-second", 0
-            ),
-
-            "rx_bits": data.get("rx-bits", 0),
-            "tx_bits": data.get("tx-bits", 0),
-
-        })
-
+        rates = get_live_rates(ac, interface_name)
+    
     except Exception as e:
+        return JsonResponse({"found": False, "message": str(e)})
 
-        return JsonResponse({
-            "found": False,
-            "message": str(e)
-        })
+    if rates is None:
+        return JsonResponse({"found": False, "message": "No traffic data returned."})
 
-    finally:
-        if api:
-            try:
-                api.close()
-            except Exception:
-                pass
+    return JsonResponse({
+        "found": True,
+        "username": username,
+        "interface": interface_name,
+        "ac": ac.name,
+        **rates,
+    })
 
 def identify_v2_plan(max_limit, burst_threshold, burst_limit):
     """
@@ -979,7 +927,9 @@ def get_client_plan(username, ac):
 
             if not active_sessions:
                 return {
-                    "plan": "Disconnected",
+                    "plan": "Disconnected" if PPPoEClient.objects.filter(
+                        ac=ac, username=username, is_disconnected=True
+                    ).exists() else "Offline",
                     "max_limit": None,
                     "bandwidth_mbps": None,
                 }
@@ -1094,6 +1044,7 @@ def get_client_plan_with_memory(username, ac):
     # Do not save disconnected, unknown, or unavailable results.
     if plan_data["plan"] not in (
         "Disconnected",
+        "Offline",
         "Unknown plan",
         "Unavailable",
     ):
@@ -1114,7 +1065,7 @@ def get_client_plan_with_memory(username, ac):
         return plan_data
 
     # Retrieve previously remembered plan for disconnected clients.
-    if plan_data["plan"] in ("Disconnected", "Unknown plan") and username and ac:
+    if plan_data["plan"] in ("Disconnected", "Offline", "Unknown plan") and username and ac:
         remembered = PPPoEClientPlanMemory.objects.filter(
             username=username,
             ac=ac,
@@ -1133,7 +1084,7 @@ def get_client_plan_with_memory(username, ac):
 
 @login_required
 def location_summary_api(request):
-    locations = get_location_summary()
+    locations = cache.get_or_set("location_summary", get_location_summary, 15)
 
     return JsonResponse({
         "locations": locations,

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from django.utils import timezone
 from django.core.management.base import BaseCommand
 from librouteros import connect
+from librouteros.query import Key
 from monitor.models import *
 from monitor.session_sync import sync_ac_sessions
 from monitor.log_collector import build_active_lookup, process_logs
@@ -104,7 +105,7 @@ def save_new_raw_logs(ac, logs):
 RETENTION_DAYS = 7
 TRAFFIC_RETENTION_DAYS = 15
 CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
-
+LOG_POLL_SECONDS = 5 * 60
 
 def cleanup_old_raw_logs(retention_days=RETENTION_DAYS):
     """Delete dated raw log files outside the current seven-calendar-day window."""
@@ -175,6 +176,7 @@ class Command(BaseCommand):
         last_cleanup = None
         listener_stop_event = threading.Event()
         listener_threads = {}
+        last_log_poll = {}
 
         while True:
             # Run immediately at startup, then approximately once every 24 hours.
@@ -236,27 +238,24 @@ class Command(BaseCommand):
 
                     active_lookup = build_active_lookup(active_users)
                     update_active_lookup(ac.id, active_lookup)
-                    logs = list(api("/log/print"))
-                    saved_count = save_new_raw_logs(ac, logs)
+                    traffic_saved = collect_pppoe_traffic(api, ac, active_users)
 
-                    traffic_saved = collect_pppoe_traffic(api, ac, active_users,)
-                    # self.stdout.write(self.style.SUCCESS(f"{ac.name}: "f"{traffic_saved} traffic samples saved"))
+                    new_events = 0
+                    last_poll = last_log_poll.get(ac.id)
+                    if last_poll is None or time.monotonic() - last_poll >= LOG_POLL_SECONDS:
+                        logs = list(api("/log/print"))
+                        saved_count = save_new_raw_logs(ac, logs)
+                        new_events = process_logs(ac, logs, active_lookup)
+                        last_log_poll[ac.id] = time.monotonic()
+                        if saved_count > 0:
+                            self.stdout.write(self.style.SUCCESS(
+                                f"{ac.name}: saving {saved_count} new raw data..."
+                            ))
 
-                    if saved_count > 0:
-                        self.stdout.write(self.style.SUCCESS(
-                            f"{ac.name}: "
-                            f"saving {saved_count} "
-                            f"new raw data..."
-                            )
-                        )
-
-                    new_events = process_logs(ac, logs, active_lookup)
                     self.stdout.write(self.style.SUCCESS(
-                            f"{ac.name}: "
-                            f"{active_count} active users, "
-                            f"{new_events} new events"
-                            )
-                        )
+                        f"{ac.name}: {active_count} active users, "
+                        f"{traffic_saved} traffic samples, {new_events} new events"
+                    ))
 
                 except Exception as e:
 
@@ -264,7 +263,7 @@ class Command(BaseCommand):
                         f"{ac.name}: {e}"
                         )
                     )
-
+                    last_log_poll.pop(ac.id, None)
                     if ac.id in connections:
                         try:
                             connections[ac.id].close()
@@ -296,94 +295,62 @@ class Command(BaseCommand):
 
             self.stdout.write("\nWaiting 30 seconds...")
             time.sleep(30)
+# Previous counters: {(ac_id, username): (time, rx, tx, rx_pkt, tx_pkt)}
+_previous_counters = {}
+
 
 def collect_pppoe_traffic(api, ac, active_users):
-    saved_count = 0
+    """One router call and one INSERT per AC. Rates are averages since the last cycle."""
+    usernames = {s.get("name") for s in active_users if s.get("name")}
+    rows = api.path("interface").select(
+        Key("name"), Key("rx-byte"), Key("tx-byte"),
+        Key("rx-packet"), Key("tx-packet"),
+    )
+    interfaces = {row.get("name"): row for row in rows}
+    now = time.monotonic()
 
-    for session in active_users:
-        username = session.get("name")
+    # Oldest first, so the most recently seen record wins.
+    client_ids = dict(
+        PPPoEClient.objects.filter(ac=ac, username__in=usernames)
+        .order_by("last_seen", "id")
+        .values_list("username", "id")
+    )
 
-        if not username:
+    samples = []
+    for username in usernames:
+        interface_name = f"<pppoe-{username}>"
+        row = interfaces.get(interface_name)
+        if row is None:
             continue
 
-        interface_name = f"<pppoe-{username}>"
+        current = tuple(
+            int(row.get(field, 0))
+            for field in ("rx-byte", "tx-byte", "rx-packet", "tx-packet")
+        )
+        previous = _previous_counters.get((ac.id, username))
+        _previous_counters[(ac.id, username)] = (now, *current)
 
-        try:
-            traffic = list(
-                api(
-                    "/interface/monitor-traffic",
-                    **{
-                        "interface": interface_name,
-                        "once": "yes",
-                    },
-                )
-            )
+        if previous is None or username not in client_ids:
+            continue
 
-            if not traffic:
-                continue
+        elapsed = now - previous[0]
+        deltas = [new - old for new, old in zip(current, previous[1:])]
+        if elapsed <= 0 or min(deltas) < 0:  # counters reset on reconnect
+            continue
 
-            data = traffic[0]
+        samples.append(PPPoETrafficHistory(
+            client_id=client_ids[username],
+            ac=ac,
+            interface_name=interface_name,
+            rx_bits_per_second=int(deltas[0] * 8 / elapsed),
+            tx_bits_per_second=int(deltas[1] * 8 / elapsed),
+            rx_packets_per_second=int(deltas[2] / elapsed),
+            tx_packets_per_second=int(deltas[3] / elapsed),
+        ))
 
-            client = PPPoEClient.objects.filter(
-                username=username,
-                ac=ac,
-            ).first()
+    PPPoETrafficHistory.objects.bulk_create(samples, batch_size=500)
 
-            if not client:
-                continue
+    for key in [k for k in _previous_counters if k[0] == ac.id and k[1] not in usernames]:
+        del _previous_counters[key]
 
-            PPPoETrafficHistory.objects.create(
-                client=client,
-                ac=ac,
-                interface_name=interface_name,
-                tx_bits_per_second=data.get(
-                    "tx-bits-per-second", 0
-                ),
-                rx_bits_per_second=data.get(
-                    "rx-bits-per-second", 0
-                ),
-                tx_packets_per_second=data.get(
-                    "tx-packets-per-second", 0
-                ),
-                rx_packets_per_second=data.get(
-                    "rx-packets-per-second", 0
-                ),
-                fp_tx_bits_per_second=data.get(
-                    "fp-tx-bits-per-second", 0
-                ),
-                fp_rx_bits_per_second=data.get(
-                    "fp-rx-bits-per-second", 0
-                ),
-                fp_tx_packets_per_second=data.get(
-                    "fp-tx-packets-per-second", 0
-                ),
-                fp_rx_packets_per_second=data.get(
-                    "fp-rx-packets-per-second", 0
-                ),
-                tx_drops_per_second=data.get(
-                    "tx-drops-per-second", 0
-                ),
-                rx_drops_per_second=data.get(
-                    "rx-drops-per-second", 0
-                ),
-                tx_queue_drops_per_second=data.get(
-                    "tx-queue-drops-per-second", 0
-                ),
-                tx_errors_per_second=data.get(
-                    "tx-errors-per-second", 0
-                ),
-                rx_errors_per_second=data.get(
-                    "rx-errors-per-second", 0
-                ),
-            )
-
-            saved_count += 1
-
-        except Exception:
-            logger.exception(
-                "%s: traffic collection failed for %s",
-                ac.name,
-                username,
-            )
-
-    return saved_count
+    return len(samples)

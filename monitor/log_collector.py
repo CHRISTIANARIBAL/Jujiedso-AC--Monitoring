@@ -165,6 +165,26 @@ def process_logs(ac, logs, active_lookup):
     recent_logins = {}
     recent_logouts = {}
 
+    # One query for all stored hashes instead of one per log line.
+    hashes = [
+        make_log_hash(ac, log.get("time"), log.get("topics", ""), log.get("message", ""))
+        for log in logs
+        if "pppoe" in log.get("topics", "").lower()
+    ]
+    known_hashes = set(
+        PPPoEEvent.objects.filter(log_hash__in=hashes)
+        .values_list("log_hash", flat=True)
+    )
+
+    # One query for the usernames of all MACs.
+    macs = {extract_mac(log.get("message", "")) for log in logs} - {None}
+    client_usernames = {
+        mac.upper(): name
+        for mac, name in PPPoEClient.objects.filter(ac=ac, mac_address__in=macs)
+        .order_by("last_seen")
+        .values_list("mac_address", "username")
+    }
+
     for log in logs:
         topics = log.get("topics", "")
         message = log.get("message", "")
@@ -176,7 +196,7 @@ def process_logs(ac, logs, active_lookup):
             continue
 
         log_hash = make_log_hash(ac, timestamp, topics, message)
-        if PPPoEEvent.objects.filter(log_hash=log_hash).exists():
+        if log_hash in known_hashes:
             continue
 
         mac = extract_mac(message)
@@ -216,10 +236,8 @@ def process_logs(ac, logs, active_lookup):
                 PPPoEClient.objects.filter(mac_address__iexact=mac).first() )
             if client:
                 username = client.username
-        if mac and not username:
-            client = (PPPoEClient.objects.filter(ac=ac, mac_address__iexact=mac).order_by("-last_seen").first())
-            if client:
-                username = client.username
+            if mac and not username:
+                username = client_usernames.get(mac)
         if event_type == PPPoEEvent.AUTH_FAILURE:
             event = create_event_once(
                 username=username,

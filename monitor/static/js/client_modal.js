@@ -363,15 +363,15 @@ async function loadClientInfo(params) {
             throw new Error(`HTTP ${response.status}`);
         }
         const data = await response.json();
-        console.log("CLIENT INFO RESPONSE:", data);
+        // console.log("CLIENT INFO RESPONSE:", data);
 
-        console.log("PLAN MEMORY DEBUG:", {
-            plan: data.plan,
-            last_plan: data.last_plan,
-            last_plan_version: data.last_plan_version,
-            last_bandwidth_mbps: data.last_bandwidth_mbps,
-            active_ac: data.active_ac
-        });
+        // console.log("PLAN MEMORY DEBUG:", {
+        //     plan: data.plan,
+        //     last_plan: data.last_plan,
+        //     last_plan_version: data.last_plan_version,
+        //     last_bandwidth_mbps: data.last_bandwidth_mbps,
+        //     active_ac: data.active_ac
+        // });
         if (!data.found) {
             showModalError(data.message || "Client not found.");
             setModalText("modal-username", "Not found");
@@ -387,13 +387,15 @@ async function loadClientInfo(params) {
         setModalText("modal-username", data.username || "UNKNOWN");
         setModalText("modal-mac", data.mac || "No MAC");
         setModalText("modal-ip", data.ip || "No IP");
-        setModalText("modal-status", isActive ? "ACTIVE" : "OFFLINE");
+        let status = isActive ? "ACTIVE" : "OFFLINE";
+            if (data.plan === "Disconnected") status = "DISCONNECTED";
+        setModalText("modal-status", status);
         const planName = data.plan || "Unknown plan";
         const planVersion = data.version ? ` (${data.version})` : "";
 
         let planLabel;
 
-        if (data.plan === "Disconnected" && data.last_plan) {
+        if ((data.plan === "Disconnected" || data.plan === "Offline") && data.last_plan) {
             const lastVersion = data.last_plan_version
                 ? ` (${data.last_plan_version})`
                 : "";
@@ -402,7 +404,7 @@ async function loadClientInfo(params) {
                 ? ` — ${data.last_bandwidth_mbps} Mbps`
                 : "";
 
-            planLabel = `Disconnected — Last Plan: ${data.last_plan}${lastVersion}${lastBandwidth}`;
+            planLabel = `${data.plan} — Last Plan: ${data.last_plan}${lastVersion}${lastBandwidth}`;
         } else {
             planLabel = data.bandwidth_mbps
                 ? `${planName}${planVersion} — ${data.bandwidth_mbps} Mbps`
@@ -424,6 +426,9 @@ async function loadClientInfo(params) {
             connectionInterface || data.olt_interface || "Unknown interface"
         );
         setModalText("modal-duration", formatDuration(data.duration_seconds));
+        if (!isActive && data.last_down_time) {
+            setModalText("modal-duration", `Down for ${getDurationBetween(data.last_down_time, new Date())}`);
+        }
 
         renderConnectionHistory(data.connection_history || []);
     } catch (error) {
@@ -1235,10 +1240,9 @@ function openTrafficModal(username) {
     loadTrafficHistory();
 
     // Start polling
-    trafficInterval = setInterval(loadClientTraffic, 2000);
-    trafficHistoryInterval = setInterval(loadTrafficHistory, 5000);
+    trafficInterval = setInterval(() => { if (!document.hidden) loadClientTraffic(); }, 5000);
+    trafficHistoryInterval = setInterval(() => { if (!document.hidden) loadTrafficHistory(); }, 30000);
 }
-
 
 // ------------------------------------------------------------
 // Traffic modal cleanup

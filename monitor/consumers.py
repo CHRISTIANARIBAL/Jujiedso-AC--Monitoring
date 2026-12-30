@@ -3,6 +3,10 @@ import json
 
 class MonitorConsumer(AsyncWebsocketConsumer):
     async def connect(self):
+        user = self.scope.get("user")
+        if user is None or not user.is_authenticated:
+            await self.close()
+            return
         await self.channel_layer.group_add("pppoe_monitor", self.channel_name)
         await self.accept()
         await self.send(text_data=json.dumps({
