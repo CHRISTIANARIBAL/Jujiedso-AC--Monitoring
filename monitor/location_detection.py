@@ -2,8 +2,8 @@
 import re
 from collections import defaultdict
 
-from .models import PPPoEClient, PPPoESession
-
+from .models import PPPoEClient, PPPoESession, PPPoEEvent
+from django.db.models import Max
 
 USERNAME_PATTERN = re.compile(r"^([a-zA-Z-]+)(\d{2})(.+)$")
 
@@ -58,7 +58,12 @@ def get_location_summary():
                 "location": location,
                 "nap": nap,
             }
-
+    last_downs = {
+        (row["username"], row["mac_address"]): row["latest"]
+        for row in PPPoEEvent.objects.filter(event_type=PPPoEEvent.LOGOUT)
+        .values("username", "mac_address")
+        .annotate(latest=Max("timestamp"))
+    }
     locations = defaultdict(
         lambda: {
             "total": 0,
@@ -73,6 +78,10 @@ def get_location_summary():
         location = entry["location"]
         nap = entry["nap"]
         is_online = username in active_usernames
+        
+        # A disconnected client that is offline is not a "down" client.
+        if client.is_disconnected and not is_online:
+            continue
 
         item = locations[location]
         item["total"] += 1
@@ -81,7 +90,7 @@ def get_location_summary():
             item["online"] += 1
         else:
             item["down"] += 1
-
+        last_down = last_downs.get((client.username, client.mac_address))
         item["clients"].append({
             "id": client.id,
             "username": client.username,
@@ -89,6 +98,7 @@ def get_location_summary():
             "ac": client.ac.name if client.ac else "Unknown AC",
             "nap": nap,
             "status": "Online" if is_online else "Down",
+            "last_down_time": last_down.isoformat() if last_down else None,
         })
 
     return [

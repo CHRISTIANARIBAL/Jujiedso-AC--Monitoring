@@ -112,7 +112,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const metadata = document.createElement("p");
             metadata.className = "mt-1 break-all text-xs text-gray-500";
             metadata.textContent =
-                `${client.location} · MAC: ${client.mac || "N/A"} · AC: ${client.ac || "Unknown AC"} · NAP: ${client.nap || "N/A"}`;
+                `${client.location} · MAC: ${client.mac || "N/A"} · AC: ${client.ac || "Unknown AC"} · NAP: ${client.nap || "N/A"}  · Down for: ${getDurationBetween(client.last_down_time, new Date()) || "Unknown"}`;
 
             details.append(username, metadata);
 
@@ -396,6 +396,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         <p class="mt-1 text-xs text-gray-500">
                             AC: ${escapeHTML(client.ac || "Unknown AC")}
                             · NAP: ${escapeHTML(client.nap || "N/A")}
+                            ${client.status === "Down" ? `<p class="mt-1 text-xs font-medium text-red-600">Down for ${getDurationBetween(client.last_down_time, new Date()) || "Unknown"}</p>` : ""}
                         </p>
                     </div>
 
@@ -606,7 +607,7 @@ document.addEventListener("DOMContentLoaded", () => {
     loadLocations();
 
 // Refresh barangay status and outage watchlist every 10 seconds.
-    setInterval(loadLocations, 10000);
+    setInterval(() => { if (!document.hidden) loadLocations(); }, 30000);
 
     
     const outageList = document.getElementById("barangay-outage-list");

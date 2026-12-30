@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Traffic</title>
+    <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+</head>
+<body style="margin:0;padding:8px;font-family:sans-serif">
+    <p style="margin:0;font-size:13px"><b>{{ username }}</b> (delayed {{ delay }} minutes)</p>
+    <div id="chart"></div>
+<script>
+const chart = new ApexCharts(document.getElementById("chart"), {
+    chart: { type: "area", height: 300, animations: { enabled: false } },
+    series: [],
+    dataLabels: { enabled: false },
+    xaxis: { type: "datetime", labels: { datetimeUTC: false } },
+    yaxis: { title: { text: "Mbps" } },
+    noData: { text: "No data to show" },
+});
+chart.render();
+
+async function load() {
+    const response = await fetch("data/" + window.location.search);
+    if (!response.ok) return;
+    const data = await response.json();
+    chart.updateSeries([
+        { name: "Download", data: data.points.map(p => [p[0], p[1]]) },
+        { name: "Upload", data: data.points.map(p => [p[0], p[2]]) },
+    ]);
+}
+
+load();
+setInterval(() => { if (!document.hidden) load(); }, 5 * 60 * 1000);
+</script>
+</body>
+</html>

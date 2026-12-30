@@ -1,6 +1,6 @@
 import asyncio
 import json
-
+from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_POST
@@ -8,11 +8,12 @@ from .config import OLTS
 from .services import run_vsol, run_bdcom
 from django.views.decorators.csrf import ensure_csrf_cookie
 
+@login_required
 @ensure_csrf_cookie
 def index(request):
     return render(request, "onu_monitor/index.html")
 
-
+@login_required
 @require_GET
 def get_olts(request):
     result = {}
@@ -25,6 +26,7 @@ def get_olts(request):
 
     return JsonResponse(result)
 
+@login_required
 @require_POST
 async def lookup(request):
     try:

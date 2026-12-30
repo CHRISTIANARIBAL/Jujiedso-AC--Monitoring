@@ -8,7 +8,7 @@ class AccessConcentrator(models.Model):
     password = models.CharField(max_length=255, null=True, blank=True)
     encrypted_password = models.TextField(null=True, blank=True)
     enabled = models.BooleanField(default=True)
-
+    
     def __str__(self):
         return self.name
 
@@ -20,7 +20,8 @@ class PPPoESession(models.Model):
     connected_at = models.DateTimeField(null=True, blank=True)
     disconnected_at = models.DateTimeField(null=True, blank=True)
     active = models.BooleanField(default=True)
-
+    class Meta:
+        indexes = [models.Index(fields=["ac", "active"])]
     def __str__(self):
         return self.username
 
@@ -46,7 +47,8 @@ class PPPoEEvent(models.Model):
     raw_message = models.TextField(null=True, blank=True)
     log_hash = models.CharField(max_length=64, unique=True, null=True, blank=True)
     timestamp = models.DateTimeField()
-
+    class Meta:
+        indexes = [models.Index(fields=["timestamp"])]
     def __str__(self):
         return (
             f"{self.ac.name} - "
@@ -65,7 +67,9 @@ class PPPoEClient(models.Model):
     connection_interface = models.CharField(max_length=255, null=True, blank=True)
     first_seen = models.DateTimeField(auto_now_add=True)
     last_seen = models.DateTimeField(auto_now=True)
-
+    is_disconnected = models.BooleanField(default=False)
+    class Meta:
+        indexes = [models.Index(fields=["ac", "username"]), models.Index(fields=["username"])]
     def __str__(self):
         return f"{self.username} - {self.mac_address}"
 
@@ -102,6 +106,10 @@ class PPPoETrafficHistory(models.Model):
 
     class Meta:
         ordering = ["timestamp"]
+        indexes = [
+            models.Index(fields=["client", "timestamp"]),
+            models.Index(fields=["timestamp"]),
+        ]
 
     def __str__(self):
         return f"{self.interface_name} - {self.timestamp}"

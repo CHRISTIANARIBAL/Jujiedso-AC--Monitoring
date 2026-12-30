@@ -3,12 +3,12 @@ const socket = new WebSocket(
     `${protocol}//${window.location.host}/ws/monitor/`
 );
 
-socket.onopen = () => {
-    console.log("WEBSOCKET CONNECTED");
-};
+// socket.onopen = () => {
+//     console.log("WEBSOCKET CONNECTED");
+// };
 socket.onmessage = (event) => {
     const data = JSON.parse(event.data);
-    console.log("SERVER:", data);
+    // console.log("SERVER:", data);
 
 
 if (data.type === "active_counts") {
@@ -105,15 +105,12 @@ if (data.type === "active_counts") {
     return;
 }
 
-
     if (data.type === "location_summary") {
         if (typeof window.updateLocationSummary === "function") {
             window.updateLocationSummary(data.locations || []);
         }
         return;
     }
-
-
 
     if (!data.event) {
         return;
@@ -129,12 +126,12 @@ if (data.type === "active_counts") {
     }
     const acInfo = (window.MONITOR_ACS || []).find(item => item.name === ac);
     if (!acInfo) {
-        console.warn("AC panel not found:", ac);
+        // console.warn("AC panel not found:", ac);
         return;
     }
     const logContainer = document.getElementById(`logs-${acInfo.id}`);
     if (!logContainer) {
-        console.warn("Log container not found:", `logs-${acInfo.id}`);
+        // console.warn("Log container not found:", `logs-${acInfo.id}`);
         return;
     }
 
@@ -177,17 +174,22 @@ if (data.type === "active_counts") {
     logElement.innerHTML = `
         <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-                <p class="truncate text-sm font-medium text-gray-900">${username}</p>
-                <p class="mt-0.5 truncate text-[11px] text-gray-500">${mac}</p>
+                <p class="js-user truncate text-sm font-medium text-gray-900"></p>
+                <p class="js-mac mt-0.5 truncate text-[11px] text-gray-500"></p>
             </div>
             <div class="shrink-0 text-right">
-                <span class="rounded-full ${badgeClass} px-2 py-0.5 text-[10px] font-medium">
-                    ${badgeText}
-                </span>
-                <p class="mt-1 whitespace-nowrap text-[10px] text-gray-400">${formattedTime}</p>
+                <span class="js-badge rounded-full px-2 py-0.5 text-[10px] font-medium"></span>
+                <p class="js-time mt-1 whitespace-nowrap text-[10px] text-gray-400"></p>
             </div>
         </div>
     `;
+    logElement.querySelector(".js-user").textContent = username;
+    logElement.querySelector(".js-mac").textContent = mac;
+    logElement.querySelector(".js-time").textContent = formattedTime;
+
+    const badge = logElement.querySelector(".js-badge");
+    badge.textContent = badgeText;
+    badge.classList.add(...badgeClass.split(" "));
     logContainer.prepend(logElement);
     while (logContainer.children.length > 50) {
         logContainer.removeChild(logContainer.lastElementChild);
@@ -198,9 +200,9 @@ if (data.type === "active_counts") {
         );
     }, 1500);
 };
-socket.onclose = (event) => {
-    console.log("WEBSOCKET CLOSED", event.code, event.reason);
-};
-socket.onerror = (error) => {
-    console.error( "WEBSOCKET ERROR:",error);
-};
+// socket.onclose = (event) => {
+//     console.log("WEBSOCKET CLOSED", event.code, event.reason);
+// };
+// socket.onerror = (error) => {
+//     console.error( "WEBSOCKET ERROR:",error);
+// };
