@@ -158,3 +158,29 @@ class PPPoEClientPlanMemory(models.Model):
 
     def __str__(self):
         return f"{self.username} - {self.plan_name}"
+
+class ApiActivityLog(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    endpoint = models.CharField(max_length=200)
+    ip_address = models.CharField(max_length=45, blank=True)
+    status_code = models.PositiveSmallIntegerField()
+    clients_returned = models.PositiveIntegerField(default=0)
+    user_agent = models.CharField(max_length=200, blank=True)
+    duration_ms = models.PositiveIntegerField(default=0)
+    size_kb = models.FloatField(default=0)
+    parameters = models.CharField(max_length=200, blank=True)
+    key_sent_by = models.CharField(max_length=10, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.endpoint} - {self.status_code}"
+
+class BlockedIP(models.Model):
+    ip_address = models.GenericIPAddressField(unique=True)
+    reason = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.ip_address

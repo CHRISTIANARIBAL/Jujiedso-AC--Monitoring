@@ -15,6 +15,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET
 from django.db.models import Avg
 from .models import PPPoEClient, PPPoETrafficHistory
+from .api_logging import log_api_call
 
 EMBED_SALT = "traffic-embed-v1"
 DELAY_MINUTES = 5  # change to 10 if you prefer
@@ -117,7 +118,7 @@ def traffic_data(request):
     )
     return JsonResponse(data)
 
-
+@log_api_call
 @require_GET
 def traffic_api(request):
     expected = os.getenv("TRAFFIC_API_KEY", "")
@@ -191,7 +192,7 @@ def build_all_traffic():
     ]
     return {"until": end.isoformat(), "count": len(clients), "clients": clients}
 
-
+@log_api_call
 @require_GET
 def traffic_api_all(request):
     expected = os.getenv("TRAFFIC_API_KEY", "")

@@ -1,7 +1,7 @@
 
 from django.contrib import admin
 from django import forms
-from .models import AccessConcentrator, PPPoESession, PPPoEEvent
+from .models import AccessConcentrator, PPPoESession, PPPoEEvent, ApiActivityLog, BlockedIP
 from .crypto import encrypt_password
 
 
@@ -61,6 +61,45 @@ class AccessConcentratorAdmin(admin.ModelAdmin):
         }),
     )
 
+@admin.register(ApiActivityLog)
+class ApiActivityLogAdmin(admin.ModelAdmin):
+    list_display = (
+        "created_at", "endpoint", "ip_address", "is_blocked", "status_code",
+        "clients_returned", "duration_ms", "size_kb", "key_sent_by",
+    )
+    readonly_fields = ("created_at",)
+    list_filter = ("status_code", "endpoint", "created_at")
+    search_fields = ("ip_address",)
+    actions = ["block_ips", "unblock_ips"]
 
+    @admin.display(description="Blocked", boolean=True)
+    def is_blocked(self, obj):
+        return obj.ip_address in set(
+            BlockedIP.objects.values_list("ip_address", flat=True)
+        )
+
+    @admin.action(description="Unblock the IP address of selected logs")
+    def unblock_ips(self, request, queryset):
+        ips = [log.ip_address for log in queryset if log.ip_address]
+        removed, _ = BlockedIP.objects.filter(ip_address__in=ips).delete()
+        self.message_user(request, f"Unblocked {removed} IP address(es).")
+
+    @admin.action(description="Block the IP address of selected logs")
+    def block_ips(self, request, queryset):
+        ips = {log.ip_address for log in queryset if log.ip_address}
+        for ip in ips:
+            BlockedIP.objects.get_or_create(ip_address=ip)
+        self.message_user(request, f"Blocked {len(ips)} IP address(es).")
+
+    # Logs are read-only.
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+@admin.register(BlockedIP)
+class BlockedIPAdmin(admin.ModelAdmin):
+    list_display = ("ip_address", "reason", "created_at")
+    search_fields = ("ip_address",)
 admin.site.register(PPPoESession)
 admin.site.register(PPPoEEvent)
