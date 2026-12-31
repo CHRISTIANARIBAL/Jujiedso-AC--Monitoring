@@ -187,12 +187,9 @@ class Command(BaseCommand):
             ):
                 try:
                     deleted_events, deleted_traffic, deleted_raw_files = cleanup_old_history()
-                    # self.stdout.write(self.style.SUCCESS(
-                    #     "Retention cleanup completed: "
-                    #     f"{deleted_events} old events, "
-                    #     f"{deleted_traffic} old traffic samples, "
-                    #     f"{deleted_raw_files} old raw log files deleted."
-                    # ))
+                    ApiActivityLog.objects.filter(
+                        created_at__lt=timezone.now() - timedelta(days=30)
+                    ).delete()
                 except Exception as e:
                     self.stdout.write(self.style.ERROR(
                         f"Retention cleanup failed: {e}"
